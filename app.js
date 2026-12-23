@@ -47,6 +47,16 @@ const key='javaprep:v1:'+location.pathname.replace(/index\.html$/,'');
 const empty=()=>({version:1,records:{},marks:[],drafts:{},runs:{},exam:'',dark:false});
 let state=empty(), filter=0, timer, labStep=0, lastSearch='', storageOK=true;
 try {state={...state,...JSON.parse(localStorage.getItem(key))}} catch {storageOK=false}
+// An old in-flight quiz used different answer options. Keep progress and
+// reopen only its current question so old feedback cannot label a new option.
+for(const mode of ['quiz','warm']){
+ const run=state.runs[mode];
+ if(run&&!run.over&&!run.variants){
+  run.variants=run.ids.map(()=>0);
+  delete run.pick;
+  run.missed=run.missed.filter(id=>id!==run.ids[run.i]);
+ }
+}
 function note(msg){clearTimeout(timer);$('#notice').textContent=msg;timer=setTimeout(()=>$('#notice').textContent='',2900)}
 function save(){
  try{localStorage.setItem(key,JSON.stringify(state));storageOK=true}
@@ -58,11 +68,11 @@ const due=id=>rec(id).due<=day();
 const wrong=id=>rec(id).miss;
 const pct=ids=>Math.round(100*ids.filter(known).length/ids.length);
 const total=(n,one='билет',few='билета',many='билетов')=>n+' '+(n%100>=11&&n%100<=14?many:n%10===1?one:n%10>1&&n%10<5?few:many);
-function rate(id,ok,test=false){
+function rate(id,ok,test=false,variant=0){
  const r=rec(id),now=day();
  // Repeated answers on the same day never skip several intervals.
  const level=ok?Math.min(5,(r.level||0)+(r.last===now&&r.level?0:1)):0;
- state.records[id]={level,first:r.first??now,last:now,due:now+intervals[level],miss:test?!ok:r.miss||false,
+ state.records[id]={variant:test?(ok?1-variant:variant):(r.variant||0),level,first:r.first??now,last:now,due:now+intervals[level],miss:test?!ok:r.miss||false,
    tries:(r.tries||0)+Number(test),correct:(r.correct||0)+Number(test&&ok)};
  save();
 }
@@ -137,10 +147,33 @@ function lab(id){
  <div class="between">${tool(labStep?'back':'repeat','К началу или на шаг назад','lab:'+Math.max(0,labStep-1))}<span class="hint">${labStep+1} / 6</span>${btn(labStep===5?'Сначала':'Дальше','lab:'+((labStep+1)%6))}</div></div>`;
 }
 const draft=t=>t.id<49?'':`<details><summary>Написать решение</summary><label class="hint" for="draft">Черновик для самопроверки. Сохраняется на устройстве, код не запускается.</label><textarea id="draft" data-id="${t.id}" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Напиши свой код…">${esc(state.drafts[t.id]||'')}</textarea></details>`;
+function sourceBlock(block){
+ if(typeof block==='string')return '<p>'+esc(block)+'</p>';
+ if(block.code)return '<pre><code>'+highlight(block.code)+'</code></pre>';
+ if(block.figure){
+  const [name,alt]=block.figure;
+  return `<a class="diagram" href="./${name}.png" target="_blank" rel="noopener" title="Открыть схему"><img src="./${name}.png" alt="${esc(alt)}"></a>`;
+ }
+ if(block.table){
+  const rows=block.table.map((row,i)=>{
+   const tag=i===0?'th':'td';
+   return '<tr>'+row.map(value=>`<${tag}>${esc(value)}</${tag}>`).join('')+'</tr>';
+  });
+  return '<div class="table-wrap" tabindex="0"><table>'+rows.join('')+'</table></div>';
+ }
+ const tag=block.ol?'ol':'ul';
+ return `<${tag}>${block[tag].map(x=>'<li>'+esc(x)+'</li>').join('')}</${tag}>`;
+}
+function codeExample(t,label){
+ return `<div class="between"><strong>${label}</strong>${tool('copy','Скопировать','copy:'+t.id)}</div><pre><code>${highlight(t.code)}</code></pre>`;
+}
 function answer(t){
- return `<hr><h3>${t.id<49?'Короткий ответ':'Как решить'}</h3><p>${esc(t.short)}</p>
- <h3>Разбор</h3>${t.deep.split('\n').map(x=>`<p>${esc(x)}</p>`).join('')}
- <div class="between"><strong>${t.id>48?'Решение из билета':t.id===1?'Команды':'Фрагмент Java'}</strong>${tool('copy','Скопировать','copy:'+t.id)}</div><pre><code>${highlight(t.code)}</code></pre>
+ const practical=t.id>48;
+ const original=practical?codeExample(t,'Решение из Word'):'<h3>Ответ из Word</h3>'+t.original.map(sourceBlock).join('');
+ return `<hr><div class="original flow">${original}</div>
+ <details class="extended"><summary>${practical?'Пояснение к решению':'Дополнительный разбор'}</summary>
+ <div class="flow"><p>${esc(t.short)}</p>${t.deep.split('\n').map(x=>`<p>${esc(x)}</p>`).join('')}
+ ${practical?'':codeExample(t,t.id===1?'Команды':'Пример на Java')}</div></details>
  ${[21,23].includes(t.id)?lab(t.id):''}`;
 }
 function exercise(t){
@@ -173,7 +206,7 @@ function question(id,from=''){
  const next=id<ids.at(-1)?'q/'+(id+1)+'/'+from:url;
  return `<div class="between">${from==='marks'?back('Закладки','marks'):back(s.name,url)}${mark(id)}</div>
  <article class="box study flow"><div class="tag">Билет №${id} · ${s.name}</div>
- <h1>${esc(t.title)}</h1><p class="question">${esc(t.q)}</p>${draft(t)}${t.gap?exercise(t)+'<details><summary>Посмотреть решение и разбор</summary><div class="flow">'+answer(t)+'</div></details>':answer(t)}
+ <h1>${esc(t.title)}</h1><p class="question">${esc(t.q)}</p>${draft(t)}${t.gap?exercise(t)+'<details><summary>Посмотреть решение из Word</summary><div class="flow">'+answer(t)+'</div></details>':answer(t)}
  <hr>${btn(icon('quiz')+'Проверить себя','start:quiz:'+id,'secondary')}
  <div class="between"><span class="hint">${due(id)?'К повторению':known(id)?'Изучено · повтор '+when(rec(id).due):'Знаешь ответ?'}</span>
  ${btn(known(id)&&!due(id)?'Вернуть в повторение':'Знаю '+icon('yes',17),'rate:'+id+':'+Number(!known(id)||due(id)),'yellow')}</div></article>
@@ -191,7 +224,7 @@ function setup(mode){
  ${!cards&&errors.length?btn(icon('repeat')+'Работа над ошибками · '+errors.length,'start:quiz:'+errors,'yellow'):''}
  <section class="box flow">
  <h2>${cards?'Вспомни ответ':'Проверь себя'}</h2>
- <p class="muted">${cards?'Ответь своими словами до открытия карточки. Затем сверься с разбором и оцени, что удалось вспомнить.':'Выбери один ответ. После каждого вопроса увидишь объяснение. В конце можно пройти ошибки ещё раз.'}</p>
+ <p class="muted">${cards?'Сначала ответь по памяти. Открой карточку и сверься с ответом из Word. Дополнительный разбор можно раскрыть отдельно.':'В каждом подходе по одному вопросу на билет. После верного ответа в следующий раз появится второй вариант. При ошибке повторишь тот же вопрос.'}</p>
  <label for="scope">Раздел</label><select id="scope">
  <option value="all">Все разделы · 72</option><option value="theory">Вся теория · 48</option>
  ${sections.map(s=>`<option value="${s.i}">${s.name} · ${s.ids.length}</option>`).join('')}
@@ -221,6 +254,8 @@ function start(mode,ids){
  if(existing&&!existing.over&&!confirm('Заменить незаконченный подход «'+modes[mode]+'»? Прогресс по уже оценённым билетам сохранится.'))return;
  const origin=location.hash.slice(1).replace(/[^a-z0-9/]/gi,'');
  state.runs[mode]={ids:mode==='oral'?ids:shuffle(ids),i:0,order:shuffle([0,1,2]),missed:[],origin:/^(s|q|marks|progress)(\/|$)/.test(origin)?origin:mode==='warm'?'home':mode==='oral'?'cards':mode};
+ const run=state.runs[mode];
+ if(mode==='quiz'||mode==='warm')run.variants=run.ids.map(id=>rec(id).variant||0);
  save();go('run/'+mode);
 }
 function summary(mode,r,isTest){
@@ -239,16 +274,19 @@ function session(mode){
  if(!r)return setup(isTest?'quiz':'cards');
  if(r.over)return summary(mode,r,isTest);
  const id=r.ids[r.i],t=get(id),answered=r.pick!==undefined,correct=r.pick===0;
- const options=[t.right,t.wrong,t.other];
+ const variant=r.variants?.[r.i]||0;
+ const test=t.tests[variant],options=test.options;
+ const snippet=test.snippet?'<pre><code>'+highlight(t.code.replace(t.gap[0],'▰▰▰')).replace('▰▰▰','<mark> ??? </mark>')+'</code></pre>':'';
  const head=`<div class="between">${back('Выйти',r.origin)}<strong>${modes[mode]} · ${r.i+1} / ${r.ids.length}</strong>${mark(id)}</div>
  <div class="box flow study"><div class="tag">${group(id).name} · Билет №${id}</div>${bar(100*(r.i+Number(answered))/r.ids.length)}`;
- if(isTest)return head+`<h2>${esc(t.ask)}</h2>
+ if(isTest)return head+`<div class="exam-prompt">${esc(t.q)}</div>
+ <h2 class="focus-question">${esc(test.ask)}</h2>${snippet}
  ${r.order.map((v,i)=>`<button data-do="pick:${v}" class="choice ${answered?(v===0?'good':v===r.pick?'bad':''):''}" ${answered?'disabled':''}>
  <span class="number">${answered&&v===0?'✓':answered&&v===r.pick?'✕':'АБВ'[i]}</span><span>${esc(options[v])}</span></button>`).join('')}
- ${answered?`<div role="status" class="feedback flow ${correct?'good':'bad'}"><strong>${correct?'Верно!':'Правильный ответ — '+esc(t.right)}</strong><p>${esc(t.why)}</p></div>
+ ${answered?`<div role="status" class="feedback flow ${correct?'good':'bad'}"><strong>${correct?'Верно!':'Правильный ответ — '+esc(options[0])}</strong><p>${esc(test.why)}</p></div>
  ${btn((r.i+1===r.ids.length?'К результатам':'Дальше')+icon('arrow'),'next')}
- <details><summary>Разобрать билет №${id}</summary><div class="flow">${answer(t)}</div></details>`:''}</div>`;
- return head+`<h2>${esc(t.title)}</h2><p class="question">${esc(t.q)}</p>${draft(t)}
+ <details><summary>Свериться с ответом из Word</summary><div class="flow">${answer(t)}</div></details>`:''}</div>`;
+ return head+`<p class="question">${esc(t.q)}</p>${draft(t)}
  ${r.open?answer(t)+`<hr><strong>Получилось ответить?</strong><div class="controls">${btn('Повторить','grade:0','secondary')}${btn('Помню '+icon('yes'),'grade:1','yellow')}</div>`:
  btn('Показать '+(id>48?'решение':'ответ'),'flip')}</div>`;
 }
@@ -301,7 +339,7 @@ function bookmarks(){
 function showResults(){
  const q=lastSearch.toLowerCase().trim().replace(/^№\s*/,'');
  const ids=all.filter(id=>!q||(/^\d+$/.test(q)?id===Number(q):
- [group(id).name,...Object.values(get(id))].join(' ').toLowerCase().includes(q)));
+ [group(id).name,JSON.stringify(get(id))].join(' ').toLowerCase().includes(q)));
  $('#results').innerHTML=ids.length?rows(ids):'<p>Ничего не нашлось. Попробуй номер билета или другой термин.</p>';
 }
 function search(){
@@ -326,7 +364,7 @@ async function restore(file){
   for(const [id,r] of Object.entries(data.records)){
    const {level,due,last,miss,tries,correct}=r;
    check(all.includes(+id)&&[level,due,last,tries,correct].every(n=>Number.isSafeInteger(n)&&n>=0)&&level<=5&&due<1e6&&correct<=tries&&typeof miss==='boolean');
-   res.records[+id]={level,due,last,miss,tries,correct,first:Number.isSafeInteger(r.first)?r.first:last};
+   res.records[+id]={variant:r.variant===1?1:0,level,due,last,miss,tries,correct,first:Number.isSafeInteger(r.first)?r.first:last};
   }
   for(const [id,str] of Object.entries(data.drafts)){
    check(all.includes(+id)&&typeof str==='string');res.drafts[+id]=str;
@@ -411,7 +449,7 @@ document.addEventListener('click',async e=>{
   if(r.pick!==undefined||r.over)break;
   r.pick=id;
   if(id!==0)r.missed.push(r.ids[r.i]);
-  rate(r.ids[r.i],id===0,true);render(true);revealIfNeeded($('[data-do="next"]'));break;
+  rate(r.ids[r.i],id===0,true,r.variants[r.i]);render(true);revealIfNeeded($('[data-do="next"]'));break;
  case 'next':if(r.pick!==undefined)advance(r,mode);break;
  case 'flip':{
   r.open=true;save();
@@ -420,7 +458,7 @@ document.addEventListener('click',async e=>{
   const old=$('#draft')?.closest('details');
   if(old)node.querySelector('details').replaceWith(old);
   $('.narrow').replaceChildren(...node.children);
-  $('article hr, .study hr')?.scrollIntoView({block:'nearest'});
+  revealIfNeeded($('.original'));
   break;
  }
  case 'grade':

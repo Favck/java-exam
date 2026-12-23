@@ -213,3 +213,23 @@ dialog .flow{margin-top:15px}
  .study details[open] pre{margin-inline:-6px;padding:11px}
  .study .between .btn{max-width:52%}
 }
+.original{min-width:0;overflow-wrap:anywhere}
+.original p{white-space:pre-line}
+.original ul,.original ol{padding-left:22px;margin:0}
+.original li+li{margin-top:6px}
+.table-wrap{max-width:100%;overflow-x:auto;border-radius:10px;border:1px solid var(--line)}
+.table-wrap table{border-collapse:collapse;width:100%;font-size:14px;overflow-wrap:normal}
+.table-wrap td,.table-wrap th{padding:9px 10px;text-align:left;border:1px solid var(--line)}
+.table-wrap th{background:var(--gray);font-weight:600}
+.diagram img{display:block;width:100%;max-width:580px;margin:auto;border-radius:10px}
+.exam-prompt{border-left:3px solid var(--fill);padding:3px 0 3px 14px;overflow-wrap:anywhere;font-size:16px;line-height:1.55}
+.focus-question{font-size:21px;line-height:1.32;overflow-wrap:anywhere;margin:6px 0}
+.study mark{background:var(--gold);color:#171717;border-radius:4px;padding:1px 3px}
+.study details .lab{padding:12px}
+.study details .lab .row{gap:4px}
+.study details .lab .number{width:26px}
+@media(max-width:620px){
+ .exam-prompt{font-size:15px;padding-left:11px}
+ .focus-question{font-size:19px}
+ .table-wrap td,.table-wrap th{font-size:13px;padding:7px}
+}

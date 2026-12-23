@@ -1,6 +1,7 @@
 const prefix = 'javaprep:' + self.registration.scope + ':';
-const version = prefix + '1';
+const version = prefix + '2';
 const files = [
+  './collections.png', './stream.png', './io.png',
   './', './index.html', './style.css', './app.js', './data.js', './manifest.webmanifest',
   './fonts/onest-cyrillic-wght-normal.woff2', './fonts/onest-latin-wght-normal.woff2',
   ...[180,192,512].map(size=>'./icon-'+size+'.png'),
@@ -8,7 +9,7 @@ const files = [
 ];
 const urls = new Set(files.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(version).then(cache => cache.addAll(files.map(path=>new Request(path,{cache:'reload'})))));
+  event.waitUntil(caches.open(version).then(cache => cache.addAll(files.map(path=>new Request(path,{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
