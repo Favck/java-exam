@@ -233,3 +233,9 @@ dialog .flow{margin-top:15px}
  .focus-question{font-size:19px}
  .table-wrap td,.table-wrap th{font-size:13px;padding:7px}
 }
+.coverage{gap:9px;padding:15px 16px;border:1px solid var(--line);border-radius:14px;background:var(--bg);font-size:15px}
+.coverage .bar{margin:0;background:var(--line)}
+.coverage .bar>div{background:var(--good)}
+.coverage .hint{font-size:13px}
+.study .tag{line-height:1.55}
+#scope,#kind,#limit{text-overflow:ellipsis}

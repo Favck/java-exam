@@ -1,5 +1,5 @@
 const prefix = 'javaprep:' + self.registration.scope + ':';
-const version = prefix + '2';
+const version = prefix + '3';
 const files = [
   './collections.png', './stream.png', './io.png',
   './', './index.html', './style.css', './app.js', './data.js', './manifest.webmanifest',

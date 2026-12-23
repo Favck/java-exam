@@ -57,6 +57,10 @@ for(const mode of ['quiz','warm']){
   run.missed=run.missed.filter(id=>id!==run.ids[run.i]);
  }
 }
+for(const mode of ['quiz','warm']){
+ const r=state.runs[mode];
+ if(r&&!r.failed)r.failed=r.missed.map(id=>({id,v:r.variants?.[r.ids.indexOf(id)]||0}));
+}
 function note(msg){clearTimeout(timer);$('#notice').textContent=msg;timer=setTimeout(()=>$('#notice').textContent='',2900)}
 function save(){
  try{localStorage.setItem(key,JSON.stringify(state));storageOK=true}
@@ -64,15 +68,21 @@ function save(){
 }
 const rec=id=>state.records[id]||{};
 const known=id=>rec(id).level>0;
-const due=id=>rec(id).due<=day();
+const due=id=>rec(id).due<=day()&&(known(id)||rec(id).miss||rec(id).review||!rec(id).answers);
 const wrong=id=>rec(id).miss;
 const pct=ids=>Math.round(100*ids.filter(known).length/ids.length);
 const total=(n,one='билет',few='билета',many='билетов')=>n+' '+(n%100>=11&&n%100<=14?many:n%10===1?one:n%10>1&&n%10<5?few:many);
-function rate(id,ok,test=false,variant=0){
- const r=rec(id),now=day();
- // Repeated answers on the same day never skip several intervals.
- const level=ok?Math.min(5,(r.level||0)+(r.last===now&&r.level?0:1)):0;
- state.records[id]={variant:test?(ok?1-variant:variant):(r.variant||0),level,first:r.first??now,last:now,due:now+intervals[level],miss:test?!ok:r.miss||false,
+function rate(id,ok,test=false,variant=0,position=0){
+ const r=rec(id),now=day(),answers=outcomes(id);
+ if(test)answers[variant]=(ok?1:-1)*(position+1);
+ // The whole ticket can also be graded manually from a card.
+ const complete=!test||answers.every(x=>x>0);
+ let level=r.level||0;
+ if(!ok)level=0;
+ else if(complete&&(!level||r.last!==now))level=Math.min(5,level+1);
+ const nextDate=!ok||complete?now+intervals[level]:r.due;
+ state.records[id]={answers,level,first:r.first??now,last:!ok||complete?now:r.last??now,
+   due:nextDate??now,review:!test?!ok:!complete&&!!r.review,miss:answers.some(x=>x<0),
    tries:(r.tries||0)+Number(test),correct:(r.correct||0)+Number(test&&ok)};
  save();
 }
@@ -112,7 +122,7 @@ function section(s,t=0){
  const topic=s.topics[t-1],ids=topic?all.slice(topic[0]-1,topic[1]):s.ids;
  return `${back()}<div class="box flow"><div class="sectionTitle">${art(s.img)}<div><h1>${s.name}</h1>
  <p class="hint">Изучено ${ids.filter(known).length} из ${ids.length} · Билеты ${ids[0]}–${ids.at(-1)}</p></div></div>
- ${bar(pct(ids))}<div class="controls">${btn(icon('cards')+'Карточки','start:cards:'+ids,'secondary')}${btn(icon('quiz')+'Пройти тест','start:quiz:'+ids)}</div></div>
+ ${bar(pct(ids))}<div class="controls">${btn(icon('cards')+'Карточки','start:cards:'+ids,'secondary')}${link(icon('quiz')+'Пройти тест','quiz/'+s.i+'/'+t)}</div></div>
  ${s.topics.length?`<div class="chips">${['Все темы',...s.topics.map(x=>x[2])].map((x,i)=>`<button data-do="topic:${s.i}:${i}" class="${i===t?'on':''}">${x}</button>`).join('')}</div>`:''}
  <div class="flow">${rows(ids,'/s'+t)}</div>`;
 }
@@ -207,7 +217,7 @@ function question(id,from=''){
  return `<div class="between">${from==='marks'?back('Закладки','marks'):back(s.name,url)}${mark(id)}</div>
  <article class="box study flow"><div class="tag">Билет №${id} · ${s.name}</div>
  <h1>${esc(t.title)}</h1><p class="question">${esc(t.q)}</p>${draft(t)}${t.gap?exercise(t)+'<details><summary>Посмотреть решение из Word</summary><div class="flow">'+answer(t)+'</div></details>':answer(t)}
- <hr>${btn(icon('quiz')+'Проверить себя','start:quiz:'+id,'secondary')}
+ <hr>${btn(icon('quiz')+'Проверить себя · '+questionCount(t.tests.length),'start:quiz:'+id,'secondary')}
  <div class="between"><span class="hint">${due(id)?'К повторению':known(id)?'Изучено · повтор '+when(rec(id).due):'Знаешь ответ?'}</span>
  ${btn(known(id)&&!due(id)?'Вернуть в повторение':'Знаю '+icon('yes',17),'rate:'+id+':'+Number(!known(id)||due(id)),'yellow')}</div></article>
  <div class="between">${id>ids[0]?back('Предыдущий','q/'+(id-1)+'/'+from):back('К списку',url)}${link((next.startsWith('q')?'Следующий':'К разделу')+icon('arrow',17),next)}</div>`;
@@ -217,56 +227,151 @@ function savedRun(mode){
  const r=state.runs[mode];
  return r&&!r.over?link('Продолжить · '+modes[mode]+' '+(r.i+1)+'/'+r.ids.length,'run/'+mode,'yellow full'):'';
 }
-function setup(mode){
- const cards=mode==='cards', errors=all.filter(wrong),review=all.filter(due);
- return `<h1>${modes[mode]}</h1>${savedRun(mode)}${savedRun(cards?'oral':'warm')}
- ${cards&&review.length?btn(icon('repeat')+'Повторить сегодня · '+review.length,'start:cards:'+review,'yellow'):''}
- ${!cards&&errors.length?btn(icon('repeat')+'Работа над ошибками · '+errors.length,'start:quiz:'+errors,'yellow'):''}
+function setup(mode,sectionId,topic){
+ if(mode==='quiz')return quizSetup(sectionId,topic);
+ const review=all.filter(due);
+ return `<h1>Карточки</h1>${savedRun('cards')}${savedRun('oral')}
+ ${review.length?btn(icon('repeat')+'Повторить сегодня · '+review.length,'start:cards:'+review,'yellow'):''}
  <section class="box flow">
- <h2>${cards?'Вспомни ответ':'Проверь себя'}</h2>
- <p class="muted">${cards?'Сначала ответь по памяти. Открой карточку и сверься с ответом из Word. Дополнительный разбор можно раскрыть отдельно.':'В каждом подходе по одному вопросу на билет. После верного ответа в следующий раз появится второй вариант. При ошибке повторишь тот же вопрос.'}</p>
+ <h2>Вспомни ответ</h2>
+ <p class="muted">Сначала ответь по памяти. Открой карточку и сверься с ответом из Word. Дополнительный разбор можно раскрыть отдельно.</p>
  <label for="scope">Раздел</label><select id="scope">
  <option value="all">Все разделы · 72</option><option value="theory">Вся теория · 48</option>
  ${sections.map(s=>`<option value="${s.i}">${s.name} · ${s.ids.length}</option>`).join('')}
  ${state.marks.length?`<option value="marks">Закладки · ${state.marks.length}</option>`:''}</select>
- <label for="limit">${cards?'Карточек':'Вопросов'} за подход</label><select id="limit">${amounts(all)}</select>
- ${btn((cards?'Начать повторение':'Начать тест')+icon('arrow'),'begin:'+mode)}
+ <label for="limit">Карточек за подход</label><select id="limit">${amounts(all)}</select>
+ ${btn('Начать повторение'+icon('arrow'),'begin:cards')}
  </section>
- ${cards?`<div class="box flow"><h3>Устный экзамен</h3><p class="muted">Два случайных вопроса по теории и одна задача. Проговори ответ и набросай решение без подсказок. Это тренировочный формат.</p>${btn(icon('shuffle')+'Вытянуть билет','oral','secondary')}</div>`:
- `<div class="box flow"><h3>Разминка по Java</h3><p class="muted">5 вопросов из разных разделов. Сначала попадутся темы, в которых были ошибки или подошло время повторения.</p>${btn('Начать разминку','warm','secondary')}</div>`}`;
+ <div class="box flow"><h3>Устный экзамен</h3><p class="muted">Два случайных вопроса по теории и одна задача. Проговори ответ и набросай решение без подсказок. Это тренировочный формат.</p>${btn(icon('shuffle')+'Вытянуть билет','oral','secondary')}</div>`;
 }
 function scope(){
  const v=$('#scope').value;
+ if(v.includes('-')){
+  const [s,t]=v.split('-').map(Number);
+  const [a,b]=sections[s].topics[t-1];
+  return all.slice(a-1,b);
+ }
  return v==='all'?all:v==='theory'?all.slice(0,48):v==='marks'?state.marks:sections[Number(v)].ids;
 }
 function amounts(ids){return [5,10,20].filter(n=>n<ids.length).map(n=>`<option>${n}</option>`).join('')+`<option value="${ids.length}">Все (${ids.length})</option>`}
 function priority(id){return due(id)?0:wrong(id)?1:!known(id)?2:3}
 function pick(ids){return shuffle(ids).sort((a,b)=>priority(a)-priority(b))}
+const quizKinds = {b:'По билету', d:'Определения', m:'Методы и API', c:'Код и задачи'};
+
+// Each entry stores the last answer position (1..3). A minus means a mistake.
+// Version 2 tracked only the last variant per ticket, not the full history.
+function outcomes(id,record=rec(id)){
+ const previous=record.variant||0;
+ return get(id).tests.map((_,v)=>{
+  if(record.answers)return record.answers[v]||0;
+  if(record.miss&&v===previous)return -4;
+  if(!record.miss&&record.tries>0&&v===1-previous)return 4;
+  return 0;
+ });
+}
+function pool(ids,kind='all'){
+ return ids.flatMap(id=>outcomes(id).flatMap((result,v)=>{
+  const test=get(id).tests[v];
+  return kind==='all'||test.kind===kind?[{id,v,result}]:[];
+ }));
+}
+function quizStats(items){
+ const correct=items.filter(x=>x.result>0).length;
+ const errors=items.filter(x=>x.result<0).length;
+ return {correct,errors,fresh:items.length-correct-errors};
+}
+function questionCount(n){return total(n,'вопрос','вопроса','вопросов')}
+function coverage(items){
+ const {correct,errors,fresh}=quizStats(items);
+ return `<div class="coverage flow"><div class="between"><strong>Решено верно</strong><b>${correct} из ${items.length}</b></div>
+ ${bar(items.length?100*correct/items.length:0)}
+ <p class="hint">Новых — ${fresh} · С ошибками — ${errors}</p></div>`;
+}
+function quizSetup(sectionId,topic){
+ const groups=[['all','Все разделы',all],['theory','Вся теория',all.slice(0,48)]];
+ for(const s of sections){
+  groups.push([String(s.i),s.name,s.ids]);
+  s.topics.forEach(([a,b,label],i)=>groups.push([s.i+'-'+(i+1),'↳ '+label,all.slice(a-1,b)]));
+ }
+ if(state.marks.length)groups.push(['marks','Закладки',state.marks]);
+ const selected=String(sectionId)+(Number(topic)?'-'+topic:'');
+ const errors=pool(all).filter(q=>q.result<0);
+ return `<h1>Тесты</h1>${savedRun('quiz')}${savedRun('warm')}
+ ${errors.length?btn(icon('repeat')+'Работа над ошибками · '+errors.length,'errors','yellow'):''}
+ <section class="box flow">
+ <label for="scope">Раздел или тема</label><select id="scope">
+ ${groups.map(([key,label,ids])=>`<option value="${key}" ${key===selected?'selected':''}>${esc(label)} · ${pool(ids).length}</option>`).join('')}</select>
+ <label for="kind">Тип вопросов</label><select id="kind"></select>
+ <div id="coverage"></div>
+ <label for="limit">Вопросов за подход</label><select id="limit"></select>
+ ${btn('Начать тест'+icon('arrow'),'begin:quiz','full')}
+ <p class="hint">Сначала новые вопросы, затем ошибки и повторение. Внутри подхода вопросы не повторяются.</p>
+ </section>
+ <div class="box flow"><h3>Разминка по Java</h3><p class="muted">5 вопросов из разных разделов. В приоритете ошибки и темы к повторению.</p>${btn(savedRun('warm')?'Продолжить разминку':'Начать разминку','warm','secondary')}</div>`;
+}
+function updateQuizOptions(){
+ const ids=scope(), kind=$('#kind'), selected=kind.value;
+ kind.innerHTML=Object.entries({all:'Все типы',...quizKinds}).map(([k,label])=>{
+  const n=pool(ids,k).length;
+  return n?`<option value="${k}" ${k===selected?'selected':''}>${label} · ${n}</option>`:'';
+ }).join('');
+ const items=pool(ids,kind.value);
+ $('#coverage').innerHTML=coverage(items);
+ $('#limit').innerHTML=[5,10,20,30,50].filter(n=>n<items.length).map(n=>`<option value="${n}" ${n===10?'selected':''}>${n}</option>`).join('')+`<option value="${items.length}" ${items.length<=10?'selected':''}>Все (${items.length})</option>`;
+}
+function draw(items,limit=items.length){
+ const rank=q=>!q.result?0:q.result<0?1:due(q.id)?2:3;
+ return shuffle(items).sort((a,b)=>rank(a)-rank(b)).slice(0,limit);
+}
+function prepareOrder(r){
+ const id=r.ids[r.i], variant=r.variants[r.i];
+ const last=Math.abs(outcomes(id)[variant])-1;
+ const order=shuffle(get(id).tests[variant].options.map((_,i)=>i));
+ if(order[last]===0){
+  const shift=1+Math.floor(Math.random()*(order.length-1));
+  order.push(...order.splice(0,shift));
+ }
+ r.order=order;
+}
+function startQuiz(items,mode='quiz',preferences){
+ if(!items.length){note('Нет вопросов для повторения');return}
+ start(mode,items.map(q=>q.id),items.map(q=>q.v),preferences);
+}
 function warm(){
  if(state.runs.warm&&!state.runs.warm.over)return go('run/warm');
- const candidates=sections.map(s=>pick(s.ids)[0]);
- start('warm',pick(candidates).slice(0,5));
+ const candidates=sections.map(s=>shuffle(pool(s.ids)).sort((a,b)=>warmPriority(a)-warmPriority(b))[0]);
+ startQuiz(shuffle(candidates).sort((a,b)=>warmPriority(a)-warmPriority(b)).slice(0,5),'warm');
 }
+function warmPriority(q){return q.result<0?0:due(q.id)?1:!q.result?2:3}
 function go(url){if(location.hash==='#'+url)render();else location.hash=url}
-function start(mode,ids){
+function start(mode,ids,variants,preferences){
+ if(mode==='quiz'&&!variants)return startQuiz(draw(pool(ids)));
  if(!ids.length)return;
  const existing=state.runs[mode];
  if(existing&&!existing.over&&!confirm('Заменить незаконченный подход «'+modes[mode]+'»? Прогресс по уже оценённым билетам сохранится.'))return;
  const origin=location.hash.slice(1).replace(/[^a-z0-9/]/gi,'');
- state.runs[mode]={ids:mode==='oral'?ids:shuffle(ids),i:0,order:shuffle([0,1,2]),missed:[],origin:/^(s|q|marks|progress)(\/|$)/.test(origin)?origin:mode==='warm'?'home':mode==='oral'?'cards':mode};
+ state.runs[mode]={ids:(variants||mode==='oral')?ids:shuffle(ids),i:0,missed:[],failed:[],origin:/^(s|q|marks|progress)(\/|$)/.test(origin)?origin:mode==='warm'?'home':mode==='oral'?'cards':mode};
  const run=state.runs[mode];
- if(mode==='quiz'||mode==='warm')run.variants=run.ids.map(id=>rec(id).variant||0);
+ if(variants){run.variants=variants;prepareOrder(run)}
+ if(preferences){
+  run.preferences=preferences;
+  run.origin=preferences.origin;
+ }
  save();go('run/'+mode);
 }
 function summary(mode,r,isTest){
  const good=r.ids.length-r.missed.length;
+ const items=r.preferences?pool(r.preferences.ids,r.preferences.kind):isTest?pool(all):[];
+ const remaining=items.filter(q=>!q.result).length;
  return `<h1>${modes[mode]}</h1><div class="box flow">
  <div class="score">${artSmall(r.missed.length?'basics':'mug')}<div><h2>${r.missed.length?'Подход завершён':'Всё получилось!'}</h2><p class="muted">${isTest?'Верных ответов':'Вспомнил самостоятельно'} · ${good} из ${r.ids.length}</p></div></div>
  ${bar(100*good/r.ids.length)}
- <p>${r.missed.length?'Вернись к сложным билетам и попробуй объяснить их своими словами.':'Следующее повторение появится во вкладке «Прогресс».'}</p>
- ${r.missed.length?btn(icon('repeat')+(isTest?'Повторить ошибки':'Повторить сложные'),'start:'+(isTest?'quiz':'cards')+':'+r.missed):''}
+ <p>${r.missed.length?'Вернись к сложным билетам и попробуй объяснить их своими словами.':isTest?'Все ответы в этом подходе верны. Проверь, сколько вопросов ещё осталось.':'Следующее повторение появится во вкладке «Прогресс».'}</p>
+ ${r.missed.length?btn(icon('repeat')+(isTest?'Повторить ошибки':'Повторить сложные'),isTest?'retry:'+mode:'start:cards:'+r.missed):''}
+ ${isTest?coverage(items):''}
+ ${r.preferences&&remaining?btn('Дальше · '+questionCount(Math.min(remaining,r.preferences.limit)),'more','yellow'):''}
  ${link('Вернуться',r.origin,'secondary')}${mode==='warm'?btn('Ещё 5 вопросов','warm','yellow'):''}</div>
- ${r.missed.length?`<h3>Стоит разобрать</h3><div class="flow">${rows(r.missed)}</div>`:''}`;
+ ${r.missed.length?`<h3>Стоит разобрать</h3><div class="flow">${rows([...new Set(r.missed)])}</div>`:''}`;
 }
 const artSmall=id=>`<img alt="" width="55" src="./${id}.svg">`;
 function session(mode){
@@ -276,9 +381,9 @@ function session(mode){
  const id=r.ids[r.i],t=get(id),answered=r.pick!==undefined,correct=r.pick===0;
  const variant=r.variants?.[r.i]||0;
  const test=t.tests[variant],options=test.options;
- const snippet=test.snippet?'<pre><code>'+highlight(t.code.replace(t.gap[0],'▰▰▰')).replace('▰▰▰','<mark> ??? </mark>')+'</code></pre>':'';
+ const snippet=test.sample?'<pre><code>'+highlight(test.sample)+'</code></pre>':test.snippet?'<pre><code>'+highlight(t.code.replace(t.gap[0],'▰▰▰')).replace('▰▰▰','<mark> ??? </mark>')+'</code></pre>':'';
  const head=`<div class="between">${back('Выйти',r.origin)}<strong>${modes[mode]} · ${r.i+1} / ${r.ids.length}</strong>${mark(id)}</div>
- <div class="box flow study"><div class="tag">${group(id).name} · Билет №${id}</div>${bar(100*(r.i+Number(answered))/r.ids.length)}`;
+ <div class="box flow study"><div class="tag">${group(id).name} · Билет №${id}${isTest?' · '+quizKinds[test.kind]:''}</div>${bar(100*(r.i+Number(answered))/r.ids.length)}`;
  if(isTest)return head+`<div class="exam-prompt">${esc(t.q)}</div>
  <h2 class="focus-question">${esc(test.ask)}</h2>${snippet}
  ${r.order.map((v,i)=>`<button data-do="pick:${v}" class="choice ${answered?(v===0?'good':v===r.pick?'bad':''):''}" ${answered?'disabled':''}>
@@ -294,7 +399,7 @@ function advance(r,mode){
  r.i++;
  r.over=r.i===r.ids.length;
  if(r.over&&mode==='warm')state.warmDay=day();
- delete r.pick;r.open=false;r.order=shuffle([0,1,2]);
+ delete r.pick;r.open=false;if(r.variants&&!r.over)prepareOrder(r);
  save();render();
 }
 function newToday(days){
@@ -304,7 +409,7 @@ function newToday(days){
  return fresh.slice(0,count);
 }
 function progress(){
- const done=all.filter(known),review=all.filter(due),errors=all.filter(wrong);
+ const done=all.filter(known),review=all.filter(due),errors=pool(all).filter(x=>x.result<0);
  const tries=Object.values(state.records).reduce((n,r)=>n+r.tries,0);
  const score=Object.values(state.records).reduce((n,r)=>n+r.correct,0);
  const days=Date.parse(state.exam)/86400000-day();
@@ -316,9 +421,10 @@ function progress(){
  <div><b>${done.length}/72</b><span class="hint">Изучено</span></div>
  <div><b>${review.length}</b><span class="hint">Повторить</span></div>
  <div><b>${tries?Math.round(100*score/tries)+'%':'—'}</b><span class="hint">Точность</span></div></div>
- ${bar(pct(all))}<p class="hint">В тестах верно ${score} из ${tries}. Билет считается изученным после верного ответа или отметки «Знаю» или «Помню».</p>
+ ${bar(pct(all))}<p class="hint">В тестах верно ${score} из ${tries}. Билет засчитывается после верных ответов на все его вопросы или отметки «Знаю» или «Помню». Прежние отметки сохранены.</p>
+ ${coverage(pool(all))}
  ${review.length?btn('Повторить сегодня · '+review.length,'start:cards:'+review,'yellow'):next<Infinity?`<p>Ближайшее повторение — ${when(next)}.</p>`:link('Начать с карточек','cards')}
- ${errors.length?btn('Ошибки в тестах · '+errors.length,'start:quiz:'+errors,'secondary'):''}</section>
+ ${errors.length?btn('Ошибки в тестах · '+errors.length,'errors','secondary'):''}</section>
  <div class="box flow"><h2>План до экзамена</h2>
  <label for="exam">Дата экзамена</label><input id="exam" type="date" value="${esc(state.exam)}">
  ${state.exam?`<p>${days<0?'Эта дата уже прошла. Выбери новую дату для расчёта плана.':!newIds.length?'Новых билетов не осталось. Закрепи изученное.':!daily?'План по новым билетам на сегодня выполнен.':(days===0?'Экзамен сегодня. Осталось разобрать ':'До экзамена '+total(days,'день','дня','дней')+'. Сегодня осталось разобрать ')+total(daily)+'.'}</p>
@@ -364,7 +470,9 @@ async function restore(file){
   for(const [id,r] of Object.entries(data.records)){
    const {level,due,last,miss,tries,correct}=r;
    check(all.includes(+id)&&[level,due,last,tries,correct].every(n=>Number.isSafeInteger(n)&&n>=0)&&level<=5&&due<1e6&&correct<=tries&&typeof miss==='boolean');
-   res.records[+id]={variant:r.variant===1?1:0,level,due,last,miss,tries,correct,first:Number.isSafeInteger(r.first)?r.first:last};
+   if(r.answers!==undefined)check(Array.isArray(r.answers)&&r.answers.every(x=>Number.isInteger(x)&&Math.abs(x)<=4));
+   const answers=outcomes(+id,r);
+   res.records[+id]={answers,level,due,last,review:r.review??(!level&&!miss),miss:answers.some(x=>x<0),tries,correct,first:Number.isSafeInteger(r.first)?r.first:last};
   }
   for(const [id,str] of Object.entries(data.drafts)){
    check(all.includes(+id)&&typeof str==='string');res.drafts[+id]=str;
@@ -384,12 +492,13 @@ function render(stay=false){
  let content;
  if(page==='s'&&sections[+x])content=section(sections[+x],sections[+x].topics[Number(y)-1]?Number(y):0);
  else if(page==='q'&&all.includes(+x))content=question(+x,/^(marks|s[0-4])$/.test(y)?y:'');
- else if(page==='quiz'||page==='cards')content=setup(page);
+ else if(page==='quiz'||page==='cards')content=setup(page,x,y);
  else if(page==='run'&&Object.hasOwn(modes,x))content=session(x);
  else if(page==='progress')content=progress();
  else if(page==='marks')content=bookmarks();
  main.innerHTML=content?`<div class="narrow stack">${content}</div>`:home();
  document.title=(main.querySelector('h1,h2')?.textContent||'Подготовка к экзамену')+' · JavaPrep';
+ if($('#kind'))updateQuizOptions();
  if(!stay)window.scrollTo(0,0);
 }
 function revealIfNeeded(el){
@@ -415,7 +524,20 @@ document.addEventListener('click',async e=>{
  case 'topic':go('s/'+a+'/'+b);break;
  case 'warm':warm();break;
  case 'oral':start('oral',[...shuffle(all.slice(0,48)).slice(0,2),shuffle(all.slice(48))[0]]);break;
- case 'begin':start(a,pick(scope()).slice(0,+$('#limit').value));break;
+ case 'begin':
+  if(a==='quiz'){
+   const prefs={ids:scope(),kind:$('#kind').value,limit:+$('#limit').value,origin:'quiz/'+$('#scope').value.replace('-','/')};
+   startQuiz(draw(pool(prefs.ids,prefs.kind),prefs.limit),'quiz',prefs);
+  }
+  else start(a,pick(scope()).slice(0,+$('#limit').value));
+  break;
+ case 'more':{
+  const prefs=r.preferences;
+  startQuiz(draw(pool(prefs.ids,prefs.kind).filter(q=>!q.result),prefs.limit),'quiz',prefs);
+  break;
+ }
+ case 'errors':startQuiz(shuffle(pool(all).filter(x=>x.result<0)));break;
+ case 'retry':startQuiz(shuffle(state.runs[a].failed));break;
  case 'plan':{
   start('cards',newToday(Date.parse(state.exam)/86400000-day()));break;
  }
@@ -448,8 +570,11 @@ document.addEventListener('click',async e=>{
  case 'pick':
   if(r.pick!==undefined||r.over)break;
   r.pick=id;
-  if(id!==0)r.missed.push(r.ids[r.i]);
-  rate(r.ids[r.i],id===0,true,r.variants[r.i]);render(true);revealIfNeeded($('[data-do="next"]'));break;
+  if(id!==0){
+   r.missed.push(r.ids[r.i]);
+   r.failed.push({id:r.ids[r.i],v:r.variants[r.i]});
+  }
+  rate(r.ids[r.i],id===0,true,r.variants[r.i],r.order.indexOf(0));render(true);revealIfNeeded($('[data-do="next"]'));break;
  case 'next':if(r.pick!==undefined)advance(r,mode);break;
  case 'flip':{
   r.open=true;save();
@@ -476,7 +601,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const el=e.target;
- if(el.id==='scope')$('#limit').innerHTML=amounts(scope());
+ if(el.id==='scope'||el.id==='kind'){if($('#kind'))updateQuizOptions();else $('#limit').innerHTML=amounts(scope())}
  if(el.id==='exam'){state.exam=el.value;save();render(true)}
  if(el.id==='file'){restore(el.files[0]);el.value=''}
 });
